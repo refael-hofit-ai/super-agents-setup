@@ -59,7 +59,9 @@ save_before() {
 check_macos() {
   macos="$(sw_vers -productVersion 2>/dev/null || echo 0)"
   if [ "${macos%%.*}" -lt 13 ] 2>/dev/null; then
-    stop_install "במחשב הזה מותקנת מערכת macOS $macos. Claude Code דורש macOS 13 ומעלה, ולכן סוכני העל לא יעבדו עליו."
+    # What to do instead, word for word as the participants' guide (Noa, 8.12), with "למנחים"
+    # for the name the scan keeps out of public files.
+    stop_install "ה-Mac הזה עם macOS $macos, וסוכני העל צריכים macOS 13 ומעלה. אפשר לבדוק אם יש עדכון: בתפריט התפוח ← System Preferences ← Software Update. אם אין גרסה חדשה יותר, מביאים לסדנה מחשב אחר או עובדים בזוג עם משתתף אחר, וכותבים למנחים מראש."
   fi
 }
 
