@@ -212,7 +212,7 @@ case "$step_name" in
     node_bin="$(find_node)"
     [ -n "$node_bin" ] || stop_install "כלי הווידאו צריכים את Node.js, והוא עוד לא מותקן. מריצים קודם את core."
     step "כלי הווידאו (החלק הגדול: כמה דקות, ולא צריך לעשות כלום)"
-    set -- "$video_tool" --state "$video_state"
+    set -- "$video_tool" --state "$video_state" --from-prep
     [ -n "$video_from" ] && set -- "$@" --from "$video_from"
     out="$("$node_bin" "$@" 2>&1 || true)"
     exit_lock

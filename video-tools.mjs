@@ -8,6 +8,7 @@
 // Usage: node video-tools.mjs [--state <file>] [--from <folder>]
 //   --state <file>   progress for the manager and /בדיקה (JSON, see writeState)
 //   --from <folder>  take the tools from a folder (the backup USB stick) instead of the internet
+//   --from-prep      run by the prep at home: its messages say to run the prep again
 //   --check          installs nothing; prints "video: ready" or "video: missing"
 //   --pick-browser   prints the browser already on this computer, or "none"
 //   --pack <folder>  copies the tools installed here to <folder>/video-tools/<os>-<cpu>/ (the USB)
@@ -44,6 +45,11 @@ const KEYS = ['ytdlp', 'ffmpeg', 'ffprobe', 'hyperframes', 'browser'];
 function arg(name) { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] || '' : ''; }
 const STATE = arg('--state');
 const FROM = arg('--from');
+// How to try again, in the messages: the prep at home (--from-prep, SPEC 5.23) runs again from its
+// own sentence; in the work folder it is the manager's "תמשיך את ההתקנה".
+const AGAIN = process.argv.includes('--from-prep')
+  ? 'כותבים שוב ל-Claude "תכין את המחשב לסוכני העל"'
+  : 'כותבים ל-Claude "תמשיך את ההתקנה"';
 
 // ---------- state, for the manager in the second window and for /בדיקה ----------
 
@@ -256,7 +262,20 @@ const req = createRequire(pkg);
 const installed = (n) => { try { return JSON.parse(fs.readFileSync(req.resolve(`${n}/package.json`), 'utf8')).version === PINS[n]; } catch { return false; } };
 let stalled = false;
 
+// npm runs the packages' install scripts with "node" from the PATH (ffmpeg-static: "node
+// install.js"). A Claude window opened before the prep installed Node has no node there (Maya,
+// 8.12, two clean sandboxes): the folder of the Node that runs the step goes first. On Windows
+// the copied environment keeps the key as it was ("Path"), so that key is the one updated.
+function withNodeOnPath(env, node = process.execPath) {
+  const out = { ...env };
+  const key = Object.keys(out).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  out[key] = [path.dirname(node), out[key]].filter(Boolean).join(path.delimiter);
+  return out;
+}
+
 function npmCli() {
+  // The tests pass a stand-in that runs "node" like an install script does.
+  if (process.env.SUPER_AGENTS_TEST_NPM) return process.env.SUPER_AGENTS_TEST_NPM;
   const dir = path.dirname(process.execPath);
   const places = [
     path.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
@@ -319,7 +338,7 @@ async function stepNpm(names) {
   const npm = npmCli();
   if (!npm) throw new Error('npm');
   const specs = names.map((n) => `${n}@${PINS[n]}`);
-  const code = await runWatched(process.execPath, [npm, 'install', '--prefix', HOME, '--no-audit', '--no-fund', '--omit=dev', '--loglevel=http', ...specs], { ...process.env, ...QUIET });
+  const code = await runWatched(process.execPath, [npm, 'install', '--prefix', HOME, '--no-audit', '--no-fund', '--omit=dev', '--loglevel=http', ...specs], withNodeOnPath({ ...process.env, ...QUIET }));
   if (code !== 0 || !names.every(installed)) throw new Error('npm install');
 }
 
@@ -354,7 +373,7 @@ async function stepBrowser() {
   if (browser) { saveTools({ browser, browserOwned: false }); return; }
   const t = readTools();
   if (!t.hyperframes) throw new Error('hyperframes first');
-  const env = { ...process.env, ...QUIET, HYPERFRAMES_FFMPEG_PATH: t.ffmpeg || '', HYPERFRAMES_FFPROBE_PATH: t.ffprobe || '' };
+  const env = withNodeOnPath({ ...process.env, ...QUIET, HYPERFRAMES_FFMPEG_PATH: t.ffmpeg || '', HYPERFRAMES_FFPROBE_PATH: t.ffprobe || '' }, nodeForHyperframes());
   const pathOf = () => {
     const out = spawnSync(nodeForHyperframes(), [t.hyperframes, 'browser', 'path'], { encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
     const line = String(out.stdout || '').trim().split(/\r?\n/).reverse().find((l) => l.trim() && fs.existsSync(l.trim()));
@@ -393,6 +412,6 @@ for (const [name, doing, run] of STEPS) {
 const ok = present(readTools()).length === KEYS.length;
 if (ok) finish('ready', 'video: installed', 0);
 if (stalled) {
-  finish('stopped', `כלי הווידאו לא הספיקו לרדת, כי ההורדה לא התקדמה ${Math.round(STALL_MS / 60000)} דקות. הערכה עובדת גם בלעדיהם. בבית כותבים ל-Claude "תמשיך את ההתקנה", וההורדה ממשיכה מאיפה שעצרה.`, 1);
+  finish('stopped', `כלי הווידאו לא הספיקו לרדת, כי ההורדה לא התקדמה ${Math.round(STALL_MS / 60000)} דקות. הערכה עובדת גם בלעדיהם. ${AGAIN}, וההורדה ממשיכה מאיפה שעצרה.`, 1);
 }
-finish('failed', `חלק מכלי הווידאו לא הותקנו (${state.failed.join(', ')}). מה שירד נשאר. בודקים שיש אינטרנט, וכותבים ל-Claude "תמשיך את ההתקנה". היא מורידה רק את מה שחסר.`, 1);
+finish('failed', `חלק מכלי הווידאו לא הותקנו (${state.failed.join(', ')}). מה שירד נשאר. בודקים שיש אינטרנט, ו${AGAIN}. מה שכבר ירד לא יורד שוב.`, 1);

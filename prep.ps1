@@ -221,7 +221,7 @@ switch ($Step) {
     $node = Find-Node
     if (-not $node) { Stop-Install 'כלי הווידאו צריכים את Node.js, והוא עוד לא מותקן. מריצים קודם את core.' }
     Step 'כלי הווידאו (החלק הגדול: כמה דקות, ולא צריך לעשות כלום)'
-    $toolArgs = @($VideoTool, '--state', $VideoState)
+    $toolArgs = @($VideoTool, '--state', $VideoState, '--from-prep')
     if ($VideoFrom) { $toolArgs += @('--from', $VideoFrom) }
     $old = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
