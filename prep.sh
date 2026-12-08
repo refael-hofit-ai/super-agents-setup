@@ -166,9 +166,10 @@ case "$step_name" in
       else case "$n" in [A-Za-z]*) names="$names ו-$n" ;; *) names="$names ו$n" ;; esac
       fi
     done
-    if [ "$mb" -le 100 ]; then minutes="2–5"; elif [ "$mb" -le 350 ]; then minutes="5–10"; else minutes="10–20"; fi
+    # The big case (with the video tools) is the usual one: a few minutes on fast internet (8.12).
+    if [ "$mb" -le 100 ]; then time_text="בערך 2–5 דקות"; elif [ "$mb" -le 350 ]; then time_text="בערך 5–10 דקות"; else time_text="בדרך כלל כמה דקות, ועד 20 באינטרנט איטי"; fi
     echo "---- השאלה ----"
-    echo "כדי להכין את המחשב לסדנה אני מתקין: $names, בערך ${mb}MB, הכול מהאתרים הרשמיים, אצלך במשתמש ובלי הרשאות מנהל. זה לוקח בערך $minutes דקות. להתחיל? כתוב כן."
+    echo "כדי להכין את המחשב לסדנה אני מתקין: $names, בערך ${mb}MB, הכול מהאתרים הרשמיים, אצלך במשתמש ובלי הרשאות מנהל. זה לוקח $time_text. להתחיל? כתוב כן."
     echo "---- סוף השאלה ----"
     ;;
 

@@ -170,10 +170,11 @@ switch ($Step) {
     if (-not $missing.Count) { Write-Output 'MISSING: none'; break }
     Write-Output "MISSING: $($missing -join ',')"
     $mb = 0; foreach ($k in $missing) { $mb += $Parts[$k].MB }
-    $minutes = $(if ($mb -le 100) { '2–5' } elseif ($mb -le 350) { '5–10' } else { '10–20' })
+    # The big case (with the video tools) is the usual one: a few minutes on fast internet (8.12).
+    $time = $(if ($mb -le 100) { 'בערך 2–5 דקות' } elseif ($mb -le 350) { 'בערך 5–10 דקות' } else { 'בדרך כלל כמה דקות, ועד 20 באינטרנט איטי' })
     $names = Join-Hebrew @($missing | ForEach-Object { $Parts[$_].Name })
     Write-Output '---- השאלה ----'
-    Write-Output "כדי להכין את המחשב לסדנה אני מתקין: $names, בערך $($mb)MB, הכול מהאתרים הרשמיים, אצלך במשתמש ובלי הרשאות מנהל. זה לוקח בערך $minutes דקות. להתחיל? כתוב כן."
+    Write-Output "כדי להכין את המחשב לסדנה אני מתקין: $names, בערך $($mb)MB, הכול מהאתרים הרשמיים, אצלך במשתמש ובלי הרשאות מנהל. זה לוקח $time. להתחיל? כתוב כן."
     Write-Output '---- סוף השאלה ----'
   }
 
