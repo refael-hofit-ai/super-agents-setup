@@ -96,7 +96,12 @@ if [ "$ask_work" = yes ]; then
     read -r answer
     [ "$answer" = "כן" ] && remove_work=yes
   fi
-  if [ "$remove_work" = yes ]; then rm -rf "$work_folder"; echo "✓ תיקיית העבודה נמחקה"; else echo "· תיקיית העבודה נשארה"; fi
+  # "✓" only when it is gone; an error of rm (in English) stays off the screen (Maya, UN-04).
+  if [ "$remove_work" = yes ]; then
+    rm -rf "$work_folder" 2>/dev/null || true
+    if [ -e "$work_folder" ]; then echo "! חלק מתיקיית העבודה $work_folder לא נמחק, כי קובץ בה פתוח בתוכנה אחרת. סוגרים את התוכנה, ומוחקים את התיקייה ביד."
+    else echo "✓ תיקיית העבודה נמחקה"; fi
+  else echo "· תיקיית העבודה נשארה"; fi
 elif [ -n "$work_folder" ]; then
   echo "· תיקיית העבודה הייתה קיימת לפני ההתקנה, ולכן היא נשארה"
 fi

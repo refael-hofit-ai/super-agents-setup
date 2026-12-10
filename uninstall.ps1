@@ -135,21 +135,31 @@ if ((Has 'workfolder') -and $workFolder -and (Test-Path -LiteralPath $workFolder
     Write-Host 'יש בה את בסיס הידע, הפרויקטים והגרסאות. אחרי מחיקה אין דרך להחזיר אותם.'
     $remove = (Read-Host 'למחוק אותה? כתבו כן כדי למחוק, וכל דבר אחר כדי להשאיר') -eq 'כן'
   }
-  if ($remove) { Remove-Item -Recurse -Force -LiteralPath $workFolder; Done 'תיקיית העבודה נמחקה' } else { Write-Host '· תיקיית העבודה נשארה' }
+  if ($remove) {
+    # A file open in another program would leave part of it, with an English error: "✓" only when it is gone.
+    Remove-Item -Recurse -Force -LiteralPath $workFolder -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $workFolder) { Write-Host "! חלק מתיקיית העבודה $workFolder לא נמחק, כי קובץ בה פתוח בתוכנה אחרת. סוגרים את התוכנה, ומוחקים את התיקייה ביד." }
+    else { Done 'תיקיית העבודה נמחקה' }
+  } else { Write-Host '· תיקיית העבודה נשארה' }
 } elseif ($workFolder) {
   Write-Host '· תיקיית העבודה הייתה קיימת לפני ההתקנה, ולכן היא נשארה'
 }
 
 # The browser HyperFrames renders with lives in its own cache: removed only when the kit
 # downloaded it (tools.json, "browserOwned"), never one that was there before.
-try {
-  $tools = Get-Content -LiteralPath (Join-Path $KitHome 'video\tools.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-  $chromeCache = Join-Path $env:USERPROFILE '.cache\hyperframes\chrome'
-  if ($tools.browserOwned -and $tools.browser -and $tools.browser.StartsWith($chromeCache) -and (Test-Path -LiteralPath $chromeCache)) {
-    Remove-Item -Recurse -Force -LiteralPath $chromeCache
-    Done 'הדפדפן של עורך הווידאו נמחק'
-  }
-} catch { }
+# No video tools (a "no" to them, or a failed download) means no file: nothing to do, and no
+# error on the screen (Maya, UN-04). -ErrorAction Stop sends any other failure to the catch.
+$toolsFile = Join-Path $KitHome 'video\tools.json'
+if (Test-Path -LiteralPath $toolsFile) {
+  try {
+    $tools = Get-Content -LiteralPath $toolsFile -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    $chromeCache = Join-Path $env:USERPROFILE '.cache\hyperframes\chrome'
+    if ($tools.browserOwned -and $tools.browser -and $tools.browser.StartsWith($chromeCache) -and (Test-Path -LiteralPath $chromeCache)) {
+      Remove-Item -Recurse -Force -LiteralPath $chromeCache -ErrorAction SilentlyContinue
+      if (-not (Test-Path -LiteralPath $chromeCache)) { Done 'הדפדפן של עורך הווידאו נמחק' }
+    }
+  } catch { }
+}
 
 # The GitHub CLI that the prep installed (SPEC 5.23) keeps its login outside the kit folder:
 # log out before the CLI goes. A GitHub CLI that was on the computer before stays logged in.
