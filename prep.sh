@@ -6,7 +6,7 @@
 # private one, and no GitHub account. Claude runs it step by step, following README.md there.
 # At its end it writes ~/.tzevet-hasochnim/extras.json: the agents install runs only after it.
 #
-# Usage: bash prep.sh --step <step> [--yes] [--repo <owner/repo>] [--video-from <folder>]   (bash 3.2)
+# Usage: bash prep.sh --step <step> [--yes] [--repo <owner/repo>] [--video-from <folder>] [--video-declined]   (bash 3.2)
 #   plan     installs nothing. "MISSING: <parts>" or "MISSING: none", and when something is
 #            missing, the question between "---- השאלה ----" and "---- סוף השאלה ----".
 #   core     with --yes: what is missing of Claude Code, Node and the GitHub CLI. "CORE: ready"
@@ -14,19 +14,22 @@
 #            --video-from <folder>: from the backup USB stick instead of the internet (5.23, 6)
 #   finish   writes the state file and prints the summary line between "---- שורת הסיכום ----"
 #            and "---- סוף שורת הסיכום ----". --repo <owner>/super-agents adds the access check.
-#   state    the check before the agents: "PREP: ready", "PREP: ready-without-video" or "PREP: missing (<why>)"
+#            --video-declined: the participant said no to the video tools alone, on the install
+#            or update route (SPEC 5.25, PR31): the reason is "declined", and the agents go on
+#   state   the check before the agents: "PREP: ready", "PREP: ready-without-video" or "PREP: missing (<why>)"
 # Exit codes: 0 done, 1 failed (a line starting with ✗), 2 --yes missing, 5 a prep runs in another window.
 
 # -E: the ERR trap also runs for a command that fails inside a function of parts.sh.
 set -Eeuo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-step_name="plan"; repo=""; video_from=""; yes=no
+step_name="plan"; repo=""; video_from=""; yes=no; video_declined=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --step) step_name="${2:-}"; shift 2 ;;
     --repo) repo="${2:-}"; shift 2 ;;
     --video-from) video_from="${2:-}"; shift 2 ;;
+    --video-declined) video_declined=yes; shift ;;
     --yes) yes=yes; shift ;;
     *) echo "✗ לא מכיר את האפשרות $1"; exit 1 ;;
   esac
@@ -236,14 +239,21 @@ case "$step_name" in
     elif [ "$p_video" = 0 ]; then status=ready-without-video
     else status=ready; fi
 
-    # Why each part is missing (5.23, 3.1): disk, network or failed. For the video tools, from
-    # their own state file; "blocked" (antivirus) cannot be told apart from "failed" yet.
+    # Why each part is missing (5.23, 3.1): disk, network, failed, or declined (5.25). For the
+    # video tools, from their own state file; "blocked" (antivirus) cannot be told apart from
+    # "failed" yet. A "no" (--video-declined, PR31) is kept in that file too, for a later finish.
     video_why=failed
-    if [ "$p_video" = 0 ] && [ -f "$video_state" ]; then
-      if grep -q 'מקום בדיסק' "$video_state"; then video_why=disk
+    if [ "$p_video" = 0 ] && [ "$video_declined" = yes ]; then
+      video_why=declined
+      node_bin="$(find_node)"
+      if [ -n "$node_bin" ] && [ -f "$video_tool" ]; then "$node_bin" "$video_tool" --declined --state "$video_state" >/dev/null 2>&1 || true; fi
+    elif [ "$p_video" = 0 ] && [ -f "$video_state" ]; then
+      if grep -q '"reason": "declined"' "$video_state"; then video_why=declined
+      elif grep -q '"reason": "network"' "$video_state"; then video_why=network
+      elif grep -q 'מקום בדיסק' "$video_state"; then video_why=disk
       elif grep -q 'לא התקדמה' "$video_state"; then video_why=network; fi
     fi
-    why_word() { case "$1" in disk) echo "מקום בדיסק" ;; network) echo "האינטרנט נתקע" ;; *) echo "נכשל" ;; esac; }
+    why_word() { case "$1" in disk) echo "מקום בדיסק" ;; network) echo "האינטרנט נתקע" ;; declined) echo "בחרת לא להתקין" ;; *) echo "נכשל" ;; esac; }
 
     gh_user=""; access=""
     if [ "$p_gh" = 1 ]; then

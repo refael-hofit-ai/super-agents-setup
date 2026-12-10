@@ -22,6 +22,11 @@ for a in "$@"; do
 done
 
 if [ ! -f "$record" ]; then
+  # Nothing of the kit left (a second removal, UN-02): not an error.
+  if [ ! -e "$kit_home" ]; then
+    echo "לא מצאתי רישום התקנה, וגם לא את התיקייה של סוכני העל. במחשב הזה לא נשאר שום דבר שלהם, ואין מה להסיר."
+    exit 0
+  fi
   echo "לא מצאתי רישום התקנה ב-$record, ולכן אין לי דרך לדעת מה הותקן. לא הסרתי כלום."
   exit 1
 fi
@@ -100,7 +105,9 @@ fi
 # log out before the CLI goes. A GitHub CLI that was on the Mac before stays logged in.
 if has gh; then
   gh_bin="$(find "$kit_home/gh" -type f -path '*/bin/gh' 2>/dev/null | head -n 1)"
-  if [ -n "$gh_bin" ]; then
+  # Only when there is a login to remove (UN-01): "auth token" looks only at what is saved here,
+  # with no network, and its output (the token) goes nowhere.
+  if [ -n "$gh_bin" ] && "$gh_bin" auth token --hostname github.com </dev/null >/dev/null 2>&1; then
     if "$gh_bin" auth logout --hostname github.com </dev/null >/dev/null 2>&1; then
       echo "✓ ההתחברות ל-GitHub נמחקה מהמחשב"
     else

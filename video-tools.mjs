@@ -9,11 +9,17 @@
 //   --state <file>   progress for the manager and /בדיקה (JSON, see writeState)
 //   --from <folder>  take the tools from a folder (the backup USB stick) instead of the internet
 //   --from-prep      run by the prep at home: its messages say to run the prep again
-//   --check          installs nothing; prints "video: ready" or "video: missing"
+//   --check          installs nothing; prints "video: ready" or "video: missing". With --state,
+//                    for /כלי-וידאו (SPEC 5.25, 3; the manager, 1.8): also "video: running", and
+//                    after "video: missing" the lines MISSING: <names to show>, SIZE_MB, FREE_GB, NEED_GB
 //   --pick-browser   prints the browser already on this computer, or "none"
 //   --pack <folder>  copies the tools installed here to <folder>/video-tools/<os>-<cpu>/ (the USB)
-//   --detach         starts the install in its own process and returns at once: "תמשיך את
-//                    ההתקנה" from a Claude session, which may close before the download ends
+//   --detach         starts the install in its own process and returns at once: /כלי-וידאו from
+//                    a Claude session, which may close before the download ends
+//   --declined       with --state: the participant said no (5.25, 1.2). Writes "stopped" with the
+//                    reason "declined", here and in extras.json, and prints "video: declined"
+//   --asked          with --state: the manager asked once on its own (5.25, 2.3). Writes askedAt
+//                    and prints "video: asked". askedAt stays through every later run and update
 // Prints "video: kept" when everything is already there, "video: installed" after an install,
 // or a line starting with ✗ and exits 1. Each step skips what is already there, so running it
 // again continues from where it stopped. With --state, a run that finds another one still
@@ -44,20 +50,31 @@ const KEYS = ['ytdlp', 'ffmpeg', 'ffprobe', 'hyperframes', 'browser'];
 
 function arg(name) { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] || '' : ''; }
 const STATE = arg('--state');
+// --check with --state: the report of /כלי-וידאו, after the "already running" checks below.
+const STATUS = process.argv.includes('--check') && Boolean(STATE);
 const FROM = arg('--from');
 // How to try again, in the messages: the prep at home (--from-prep, SPEC 5.23) runs again from its
-// own sentence; in the work folder it is the manager's "תמשיך את ההתקנה".
+// own sentence; in the work folder it is /כלי-וידאו (SPEC 5.25, 1.1).
 const AGAIN = process.argv.includes('--from-prep')
   ? 'כותבים שוב ל-Claude "תכין את המחשב לסוכני העל"'
-  : 'כותבים ל-Claude "תמשיך את ההתקנה"';
+  : 'כותבים /כלי-וידאו';
+// extras.json of the extras kit, next to the video folder (SPEC 5.23, 3.1).
+const EXTRAS = path.join(path.dirname(HOME), 'extras.json');
+// Rough download sizes, for the question of /כלי-וידאו ("בערך"): 400MB in all, like the prep.
+const MB = { ytdlp: 20, ffmpeg: 80, ffprobe: 0, hyperframes: 150, browser: 150 };
 
 // ---------- state, for the manager in the second window and for /בדיקה ----------
 
 // The file is .kit/state/video-install.json in the work folder (the manager block, 1.7, and
-// /התחלה read it): "status" is running | ready | stopped | failed, "done" and "failed" hold the
-// tools by their keys in tools.json (ytdlp, ffmpeg, hyperframes, browser), and "updatedAt" is
-// local "YYYY-MM-DD HH:mm", refreshed at least every 30 seconds while it runs.
-const state = { status: 'running', step: '', done: [], failed: [], message: '', pid: process.pid, startedAt: '', updatedAt: '' };
+// /התחלה read it): "status" is running | ready | stopped | failed, "reason" (when not ready) is
+// disk | network | failed | declined (SPEC 5.25, 1.2), "done" and "failed" hold the tools by
+// their keys in tools.json (ytdlp, ffmpeg, hyperframes, browser), "updatedAt" is local
+// "YYYY-MM-DD HH:mm", refreshed at least every 30 seconds while it runs, and "askedAt" is when the
+// manager asked once on its own (5.25, 2.3): kept from the file through every run.
+const readState = () => { try { return STATE ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {}; } catch { return {}; } };
+const prevState = readState();
+const state = { status: 'running', reason: '', step: '', done: [], failed: [], message: '', pid: process.pid, startedAt: '', updatedAt: '' };
+if (prevState.askedAt) state.askedAt = prevState.askedAt;
 const stamp = () => {
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
@@ -68,6 +85,18 @@ function writeState(patch = {}) {
   Object.assign(state, patch, { updatedAt: stamp() });
   if (!STATE) return;
   try { fs.mkdirSync(path.dirname(STATE), { recursive: true }); fs.writeFileSync(STATE, JSON.stringify(state, null, 2) + '\n'); } catch { /* the install goes on */ }
+}
+// extras.json follows the video tools (5.25, 3.8), so the next summary line and /בדיקה agree.
+// Only an existing file, only its video part and its status, and never a failure of the run.
+function updateExtras(video) {
+  let x;
+  try { x = JSON.parse(fs.readFileSync(EXTRAS, 'utf8')); } catch { return; }
+  if (!x || typeof x !== 'object') return;
+  x.parts = x.parts || {};
+  x.parts.video = video;
+  const others = Object.entries(x.parts).filter(([k]) => k !== 'video');
+  if (video.status === 'installed' && x.status === 'ready-without-video' && others.every(([, p]) => p?.status === 'installed')) x.status = 'ready';
+  try { fs.writeFileSync(EXTRAS, JSON.stringify(x, null, 2)); } catch { /* the state file is what counts */ }
 }
 // The lock of HOME (see "one download at a time"): ours from the moment we take it.
 let ownLock = false;
@@ -80,8 +109,9 @@ const heartbeat = setInterval(() => {
   if (ownLock) { try { const now = new Date(); fs.utimesSync(LOCK, now, now); } catch { /* the install goes on */ } }
 }, 30000);
 heartbeat.unref();
-function finish(status, message, code) {
-  writeState({ status, step: '', message });
+function finish(status, message, code, reason = '') {
+  writeState({ status, reason, step: '', message });
+  if (status === 'ready') updateExtras({ status: 'installed' });
   releaseLock();
   console.log(code ? `✗ ${message}` : message);
   process.exit(code);
@@ -123,7 +153,7 @@ function saveTools(patch) {
   return t;
 }
 
-if (process.argv.includes('--check')) { console.log(present(readTools()).length === KEYS.length ? 'video: ready' : 'video: missing'); process.exit(0); }
+if (process.argv.includes('--check') && !STATUS) { console.log(present(readTools()).length === KEYS.length ? 'video: ready' : 'video: missing'); process.exit(0); }
 
 // ---------- --pack: the backup USB stick ----------
 
@@ -143,11 +173,28 @@ if (process.argv.includes('--pack')) {
   process.exit(0);
 }
 
-if (present(readTools()).length === KEYS.length) { writeState({ status: 'ready', done: KEYS, message: 'כלי הווידאו כבר מותקנים.' }); console.log('video: kept'); process.exit(0); }
+// ---------- --asked: the manager asked once on its own (SPEC 5.25, 2.3) ----------
+
+if (process.argv.includes('--asked')) {
+  if (!STATE) { console.log('✗ חסר --state.'); process.exit(2); }
+  const s = { ...prevState, askedAt: stamp() };
+  fs.mkdirSync(path.dirname(STATE), { recursive: true });
+  fs.writeFileSync(STATE, JSON.stringify(s, null, 2) + '\n');
+  console.log('video: asked');
+  process.exit(0);
+}
+if (['--declined', '--sync'].some((f) => process.argv.includes(f)) && !STATE) { console.log('✗ חסר --state.'); process.exit(2); }
+
+if (present(readTools()).length === KEYS.length) {
+  writeState({ status: 'ready', reason: '', done: KEYS, message: 'כלי הווידאו כבר מותקנים.' });
+  updateExtras({ status: 'installed' });
+  console.log(STATUS || process.argv.includes('--sync') ? 'video: ready' : 'video: kept');
+  process.exit(0);
+}
 
 // ---------- one download at a time ----------
 
-// "תמשיך את ההתקנה" while stage 2 still runs would start a second npm into the same folder.
+// /כלי-וידאו while another download still runs would start a second npm into the same folder.
 // Alive = its process answers and it wrote within the last 3 minutes (the heartbeat is 30 s).
 const alivePid = (pid) => {
   if (!Number.isInteger(pid) || pid === process.pid) return false;
@@ -178,6 +225,76 @@ function takeLock() {
   try { return create(); } catch (e) { if (e.code !== 'EEXIST') return true; /* no lock possible here: as before */ }
   if (lockHeld()) return false;
   try { fs.rmSync(LOCK, { force: true }); return create(); } catch { return false; }
+}
+
+// ---------- --check --state and --declined: /כלי-וידאו, before any download (SPEC 5.25, 3) ----------
+
+function freeGb() {
+  try {
+    let d = HOME;
+    while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
+    if (process.env.SUPER_AGENTS_TEST_FREE_GB) return Number(process.env.SUPER_AGENTS_TEST_FREE_GB);
+    const s = fs.statfsSync(d);
+    return (s.bavail * s.bsize) / 2 ** 30;
+  } catch { return null; }
+}
+// Another download into HOME (the prep at home, or a run with another state file) also counts.
+if ((STATUS || ['--declined', '--sync'].some((f) => process.argv.includes(f))) && lockHeld()) { console.log('video: running'); process.exit(0); }
+// The names the participant sees in the question (the manager, 1.8, step 3). ffprobe comes with FFmpeg.
+const NAMES = { ytdlp: 'yt-dlp', ffmpeg: 'FFmpeg', ffprobe: 'FFmpeg', hyperframes: 'HyperFrames', browser: 'דפדפן לרינדור' };
+if (STATUS) {
+  const have = present(readTools());
+  const missing = KEYS.filter((k) => !have.includes(k));
+  const free = freeGb();
+  // The download needs the space only when nothing is here yet, like its own check (TS11).
+  const need = have.length ? 0 : NEED_GB;
+  // Short of space: the state file says so, like a download that stopped on it (5.25, 3.2).
+  if (free !== null && free < need) {
+    const s = { ...prevState, status: 'stopped', reason: 'disk', step: '', message: `אין מספיק מקום בדיסק לכלי הווידאו: צריך בערך ${NEED_GB}GB, ויש ${free.toFixed(1)}GB. הערכה עובדת גם בלעדיהם, ואפשר להשלים אחרי שמפנים מקום.`, updatedAt: stamp() };
+    delete s.pid;
+    fs.mkdirSync(path.dirname(STATE), { recursive: true });
+    fs.writeFileSync(STATE, JSON.stringify(s, null, 2) + '\n');
+  }
+  console.log([
+    'video: missing',
+    `MISSING: ${[...new Set(missing.map((k) => NAMES[k]))].join(', ')}`,
+    `SIZE_MB: ${missing.reduce((a, k) => a + MB[k], 0)}`,
+    `FREE_GB: ${free === null ? need : free.toFixed(1)}`,
+    `NEED_GB: ${need}`,
+  ].join('\n'));
+  process.exit(0);
+}
+if (process.argv.includes('--declined')) {
+  const s = { ...prevState, status: 'stopped', reason: 'declined', step: '', message: 'כלי הווידאו לא הותקנו, כי בחרת לא להתקין אותם. הצוות עובד גם בלעדיהם.', updatedAt: stamp() };
+  delete s.pid;
+  fs.mkdirSync(path.dirname(STATE), { recursive: true });
+  fs.writeFileSync(STATE, JSON.stringify(s, null, 2) + '\n');
+  updateExtras({ status: 'missing', reason: 'declined' });
+  console.log('video: declined');
+  process.exit(0);
+}
+
+// ---------- --sync: the end of the agents' install (SPEC 5.23, 5.25) ----------
+
+// Nothing downloads here. The state file says why the tools are missing: the reason extras.json
+// holds, else the one already in the file (a "no" given to /כלי-וידאו), else "missing". askedAt
+// stays, so the manager does not ask again after an update (5.25, 2.3). Prints the reason and
+// the sentence for the end of the install.
+if (process.argv.includes('--sync')) {
+  let extrasWhy = '';
+  try { extrasWhy = JSON.parse(fs.readFileSync(EXTRAS, 'utf8'))?.parts?.video?.reason || ''; } catch { /* no extras kit state */ }
+  const WHY = { disk: 'אין מספיק מקום בדיסק', network: 'האינטרנט נתקע', failed: 'ההורדה נכשלה', declined: 'בחרת לא להתקין אותם', missing: 'לא נמצאו במחשב' };
+  const reason = WHY[extrasWhy] ? extrasWhy : (WHY[prevState.reason] ? prevState.reason : 'missing');
+  const message = reason === 'declined'
+    ? 'כלי הווידאו לא הותקנו, כי בחרת לא להתקין אותם. הצוות עובד גם בלעדיהם.'
+    : `כלי הווידאו לא הותקנו (${WHY[reason]}). הצוות עובד גם בלעדיהם.`;
+  const s = { status: 'stopped', reason, step: '', done: [], failed: [], message, updatedAt: stamp() };
+  if (prevState.askedAt) s.askedAt = prevState.askedAt;
+  fs.mkdirSync(path.dirname(STATE), { recursive: true });
+  fs.writeFileSync(STATE, JSON.stringify(s, null, 2) + '\n');
+  console.log(`video: missing ${reason}`);
+  console.log(reason === 'declined' ? `${message} כשתרצה לערוך וידאו, כותבים /כלי-וידאו.` : `${message} כדי להשלים, כותבים /כלי-וידאו.`);
+  process.exit(0);
 }
 
 // ---------- --detach: from a Claude session ----------
@@ -219,7 +336,8 @@ while (!takeLock()) {
 ownLock = true;
 // The other run may have installed everything in the meantime.
 if (present(readTools()).length === KEYS.length) {
-  writeState({ status: 'ready', step: '', done: KEYS, message: 'כלי הווידאו כבר מותקנים.' });
+  writeState({ status: 'ready', reason: '', step: '', done: KEYS, message: 'כלי הווידאו כבר מותקנים.' });
+  updateExtras({ status: 'installed' });
   releaseLock();
   console.log('video: kept');
   process.exit(0);
@@ -227,15 +345,13 @@ if (present(readTools()).length === KEYS.length) {
 
 // ---------- disk space first (TS11) ----------
 
-try {
-  let d = HOME;
-  while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d);
-  const s = fs.statfsSync(d);
-  const free = (s.bavail * s.bsize) / 2 ** 30;
-  if (free < NEED_GB && !present(readTools()).length) {
-    finish('stopped', `אין מספיק מקום בדיסק לכלי הווידאו: צריך בערך ${NEED_GB}GB, ויש ${free.toFixed(1)}GB. הערכה עובדת גם בלעדיהם, ואפשר להשלים אחרי שמפנים מקום.`, 1);
+// The same measure as --check --state (Maya, VT-01), so a test can set it. No statfs: go on.
+{
+  const free = freeGb();
+  if (free !== null && free < NEED_GB && !present(readTools()).length) {
+    finish('stopped', `אין מספיק מקום בדיסק לכלי הווידאו: צריך בערך ${NEED_GB}GB, ויש ${free.toFixed(1)}GB. הערכה עובדת גם בלעדיהם, ואפשר להשלים אחרי שמפנים מקום.`, 1, 'disk');
   }
-} catch { /* no statfs: go on */ }
+}
 
 fs.mkdirSync(path.join(HOME, 'bin'), { recursive: true });
 const pkg = path.join(HOME, 'package.json');
@@ -246,7 +362,7 @@ if (!fs.existsSync(pkg)) fs.writeFileSync(pkg, JSON.stringify({ private: true, d
 if (FROM) {
   const src = path.join(FROM, 'video-tools', PLATFORM);
   if (!fs.existsSync(src)) {
-    finish('stopped', `בתיקייה ${FROM} אין כלי וידאו למחשב הזה (${PLATFORM}). בודקים שזה הדיסק הנכון.`, 1);
+    finish('stopped', `בתיקייה ${FROM} אין כלי וידאו למחשב הזה (${PLATFORM}). בודקים שזה הדיסק הנכון.`, 1, 'failed');
   }
   writeState({ step: 'מעתיק מהדיסק' });
   // Not cpSync: a slow stick takes minutes, and the heartbeat must keep the lock fresh meanwhile.
@@ -412,6 +528,6 @@ for (const [name, doing, run] of STEPS) {
 const ok = present(readTools()).length === KEYS.length;
 if (ok) finish('ready', 'video: installed', 0);
 if (stalled) {
-  finish('stopped', `כלי הווידאו לא הספיקו לרדת, כי ההורדה לא התקדמה ${Math.round(STALL_MS / 60000)} דקות. הערכה עובדת גם בלעדיהם. ${AGAIN}, וההורדה ממשיכה מאיפה שעצרה.`, 1);
+  finish('stopped', `כלי הווידאו לא הספיקו לרדת, כי ההורדה לא התקדמה ${Math.round(STALL_MS / 60000)} דקות. הערכה עובדת גם בלעדיהם. ${AGAIN}, וההורדה ממשיכה מאיפה שעצרה.`, 1, 'network');
 }
-finish('failed', `חלק מכלי הווידאו לא הותקנו (${state.failed.join(', ')}). מה שירד נשאר. בודקים שיש אינטרנט, ו${AGAIN}. מה שכבר ירד לא יורד שוב.`, 1);
+finish('failed', `חלק מכלי הווידאו לא הותקנו (${state.failed.join(', ')}). מה שירד נשאר. בודקים שיש אינטרנט, ו${AGAIN}. מה שכבר ירד לא יורד שוב.`, 1, 'failed');

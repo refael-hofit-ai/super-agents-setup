@@ -36,6 +36,11 @@ $KitHome = Join-Path $env:USERPROFILE '.tzevet-hasochnim'
 $RecordFile = Join-Path $KitHome 'install-record.txt'
 
 if (-not (Test-Path $RecordFile)) {
+  # Nothing of the kit left (a second removal, UN-02): not an error.
+  if (-not (Test-Path $KitHome)) {
+    Write-Host 'לא מצאתי רישום התקנה, וגם לא את התיקייה של סוכני העל. במחשב הזה לא נשאר שום דבר שלהם, ואין מה להסיר.'
+    exit 0
+  }
   Write-Host "לא מצאתי רישום התקנה ב-$RecordFile, ולכן אין לי דרך לדעת מה הותקן. לא הסרתי כלום."
   exit 1
 }
@@ -130,12 +135,17 @@ try {
 
 # The GitHub CLI that the prep installed (SPEC 5.23) keeps its login outside the kit folder:
 # log out before the CLI goes. A GitHub CLI that was on the computer before stays logged in.
+# Only when there is a login to remove (UN-01): "auth token" looks only at what is saved here, with
+# no network, and its output (the token) goes nowhere.
 if (Has 'gh') {
   $gh = Get-ChildItem (Join-Path $KitHome 'gh') -Recurse -Filter gh.exe -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($gh) {
-    & cmd.exe /d /c "`"$($gh.FullName)`" auth logout --hostname github.com <NUL" 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) { Done 'ההתחברות ל-GitHub נמחקה מהמחשב' }
-    else { Write-Host '! לא הצלחתי למחוק את ההתחברות ל-GitHub. אם היא קיימת, מוחקים אותה באתר של GitHub: Settings, ואז Applications.' }
+    & cmd.exe /d /c "`"$($gh.FullName)`" auth token --hostname github.com >NUL 2>&1 <NUL"
+    if ($LASTEXITCODE -eq 0) {
+      & cmd.exe /d /c "`"$($gh.FullName)`" auth logout --hostname github.com <NUL" 2>&1 | Out-Null
+      if ($LASTEXITCODE -eq 0) { Done 'ההתחברות ל-GitHub נמחקה מהמחשב' }
+      else { Write-Host '! לא הצלחתי למחוק את ההתחברות ל-GitHub. אם היא קיימת, מוחקים אותה באתר של GitHub: Settings, ואז Applications.' }
+    }
   }
 }
 

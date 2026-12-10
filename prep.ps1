@@ -5,7 +5,7 @@
 # the private one, and no GitHub account. Claude runs it step by step, following README.md there.
 # At its end it writes ~\.tzevet-hasochnim\extras.json: the agents install runs only after it.
 #
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File prep.ps1 <step> [-Yes] [-Repo <owner/repo>] [-VideoFrom <folder>]
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File prep.ps1 <step> [-Yes] [-Repo <owner/repo>] [-VideoFrom <folder>] [-VideoDeclined]
 #   plan     installs nothing. "MISSING: <parts>" or "MISSING: none", and when something is
 #            missing, the question between "---- השאלה ----" and "---- סוף השאלה ----".
 #   core     with -Yes: what is missing of Claude Code, Git, Node and the GitHub CLI. "CORE: ready"
@@ -13,6 +13,8 @@
 #            -VideoFrom <folder>: from the backup USB stick instead of the internet (5.23, 6)
 #   finish   writes the state file and prints the summary line between "---- שורת הסיכום ----"
 #            and "---- סוף שורת הסיכום ----". -Repo <owner>/super-agents adds the access check.
+#            -VideoDeclined: the participant said no to the video tools alone, on the install or
+#            update route (SPEC 5.25, PR31): the reason is "declined", and the agents go on
 #   state    the check before the agents: "PREP: ready", "PREP: ready-without-video" or "PREP: missing (<why>)"
 # Exit codes: 0 done, 1 failed (a line starting with ✗), 2 -Yes missing, 5 a prep runs in another window.
 
@@ -20,6 +22,7 @@ param(
   [Parameter(Position = 0)][string]$Step = 'plan',
   [string]$Repo = '',
   [string]$VideoFrom = '',
+  [switch]$VideoDeclined,
   [switch]$Yes
 )
 
@@ -255,16 +258,27 @@ switch ($Step) {
     $missingCore = @($Core | Where-Object { -not $present[$_] })
     $status = $(if ($missingCore.Count) { 'incomplete' } elseif (-not $present.video) { 'ready-without-video' } else { 'ready' })
 
-    # Why each part is missing (5.23, 3.1): disk, network or failed. For the video tools, from
-    # their own state file; "blocked" (antivirus) cannot be told apart from "failed" yet.
+    # Why each part is missing (5.23, 3.1): disk, network, failed, or declined (5.25). For the
+    # video tools, from their own state file; "blocked" (antivirus) cannot be told apart from
+    # "failed" yet. A "no" is kept in that file too, so a later finish still knows it.
     $videoWhy = ''
     if (-not $present.video) {
       $videoWhy = 'failed'
+      if ($VideoDeclined) {
+        $node = Find-Node
+        if ($node -and (Test-Path $VideoTool)) {
+          $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+          & $node $VideoTool --declined --state $VideoState 2>&1 | Out-Null
+          $ErrorActionPreference = $old
+        }
+      }
       try { $vs = Get-Content $VideoState -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $vs = $null }
-      if ($vs -and "$($vs.message)" -match 'מקום בדיסק') { $videoWhy = 'disk' }
+      if ($VideoDeclined) { $videoWhy = 'declined' }
+      elseif ($vs -and "$($vs.reason)" -match '^(disk|network|failed|declined)$') { $videoWhy = "$($vs.reason)" }
+      elseif ($vs -and "$($vs.message)" -match 'מקום בדיסק') { $videoWhy = 'disk' }
       elseif ($vs -and "$($vs.message)" -match 'לא התקדמה') { $videoWhy = 'network' }
     }
-    $whyWords = @{ disk = 'מקום בדיסק'; network = 'האינטרנט נתקע'; failed = 'נכשל' }
+    $whyWords = @{ disk = 'מקום בדיסק'; network = 'האינטרנט נתקע'; failed = 'נכשל'; declined = 'בחרת לא להתקין' }
 
     $ghUser = ''; $access = ''
     if ($present.gh -and (Invoke-Setup status) -match 'LOGGED-IN: (.+)') {
