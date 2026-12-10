@@ -64,8 +64,18 @@ if [ "$yes" != yes ] && [ ! -t 0 ]; then
   exit 2
 fi
 
-if has plugin; then claude plugin uninstall super-agents@super-agents >/dev/null 2>&1; echo "✓ הערכה הוסרה מ-Claude"; fi
-if has marketplace; then claude plugin marketplace remove super-agents >/dev/null 2>&1; echo "✓ מקור הערכה הוסר"; fi
+# Claude Code for the Terminal: on the PATH, or where its installer puts it, like find_claude in
+# parts.sh (a Terminal opened before the install has no PATH to it). "✓" only when it worked
+# (Maya, UN-03): before, the kit stayed in Claude and the line still said it was removed.
+claude_bin="$(command -v claude 2>/dev/null || true)"
+if [ -z "$claude_bin" ] && [ -x "$HOME/.local/bin/claude" ]; then claude_bin="$HOME/.local/bin/claude"; fi
+claude_fail="! לא הצלחתי להסיר את סוכני העל מ-Claude. אם הם עדיין מופיעים ב-Claude, מצלמים את המסך ושולחים למנחים."
+if has plugin; then
+  if [ -n "$claude_bin" ] && "$claude_bin" plugin uninstall super-agents@super-agents </dev/null >/dev/null 2>&1; then echo "✓ הערכה הוסרה מ-Claude"; else echo "$claude_fail"; fi
+fi
+if has marketplace; then
+  if [ -n "$claude_bin" ] && "$claude_bin" plugin marketplace remove super-agents </dev/null >/dev/null 2>&1; then echo "✓ מקור הערכה הוסר"; elif ! has plugin; then echo "$claude_fail"; fi
+fi
 # Last use of "claude" is above; the Terminal Claude Code goes only if the install added it.
 if has claude-cli; then rm -rf "$HOME/.local/bin/claude" "$HOME/.local/share/claude"; echo "✓ Claude Code ל-Terminal הוסר (הוא הותקן על ידי ההתקנה). האפליקציה של Claude נשארת"; fi
 if has "path:node"; then

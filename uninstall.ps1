@@ -84,8 +84,26 @@ if (-not $Yes -and [Console]::IsInputRedirected) {
   exit 2
 }
 
-if (Has 'plugin') { & claude plugin uninstall super-agents@super-agents 2>&1 | Out-Null; Done 'הערכה הוסרה מ-Claude' }
-if (Has 'marketplace') { & claude plugin marketplace remove super-agents 2>&1 | Out-Null; Done 'מקור הערכה הוסר' }
+# Claude Code for the command window: on the PATH, or where its installer puts it, like Find-Claude
+# in parts.ps1 (a window opened before the install has no PATH to it). "✓" only when it worked
+# (Maya, UN-03): before, the kit stayed in Claude, with English errors and a "✓" all the same.
+$claudeCmd = (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $claudeCmd) {
+  $own = Join-Path $env:USERPROFILE '.local\bin\claude.exe'
+  if (Test-Path -LiteralPath $own) { $claudeCmd = $own }
+}
+$claudeFail = '! לא הצלחתי להסיר את סוכני העל מ-Claude. אם הם עדיין מופיעים ב-Claude, מצלמים את המסך ושולחים למנחים.'
+function Invoke-Claude([string[]]$ClaudeArgs) {
+  if (-not $claudeCmd) { return $false }
+  & $claudeCmd @ClaudeArgs 2>&1 | Out-Null
+  return ($LASTEXITCODE -eq 0)
+}
+if (Has 'plugin') {
+  if (Invoke-Claude @('plugin', 'uninstall', 'super-agents@super-agents')) { Done 'הערכה הוסרה מ-Claude' } else { Write-Host $claudeFail }
+}
+if (Has 'marketplace') {
+  if (Invoke-Claude @('plugin', 'marketplace', 'remove', 'super-agents')) { Done 'מקור הערכה הוסר' } elseif (-not (Has 'plugin')) { Write-Host $claudeFail }
+}
 
 if (Has 'path:node') {
   $nodeDir = Join-Path $KitHome 'node'
