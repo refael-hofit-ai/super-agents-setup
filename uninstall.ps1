@@ -35,9 +35,9 @@ public struct Info { public uint Size; public uint Index; public short X; public
 $KitHome = Join-Path $env:USERPROFILE '.tzevet-hasochnim'
 $RecordFile = Join-Path $KitHome 'install-record.txt'
 
-if (-not (Test-Path $RecordFile)) {
+if (-not (Test-Path -LiteralPath $RecordFile)) {
   # Nothing of the kit left (a second removal, UN-02): not an error.
-  if (-not (Test-Path $KitHome)) {
+  if (-not (Test-Path -LiteralPath $KitHome)) {
     Write-Host 'לא מצאתי רישום התקנה, וגם לא את התיקייה של סוכני העל. במחשב הזה לא נשאר שום דבר שלהם, ואין מה להסיר.'
     exit 0
   }
@@ -46,13 +46,13 @@ if (-not (Test-Path $RecordFile)) {
 }
 
 $installed = @(); $workFolder = $null
-foreach ($line in Get-Content $RecordFile -Encoding UTF8) {
+foreach ($line in Get-Content -LiteralPath $RecordFile -Encoding UTF8) {
   if ($line -match '^installed=(.+)$') { $installed += $Matches[1] }
   elseif ($line -match '^workfolder=(.+)$') { $workFolder = $Matches[1] }
 }
 function Has($what) { return $installed -contains $what }
 function Done($text) { Write-Host "✓ $text" }
-$askWork = (Has 'workfolder') -and $workFolder -and (Test-Path $workFolder)
+$askWork = (Has 'workfolder') -and $workFolder -and (Test-Path -LiteralPath $workFolder)
 
 # What stays, always the same (the end of every removal, and -List).
 function Write-Stays {
@@ -70,7 +70,7 @@ if ($List) {
   if ((Has 'git') -or (Has 'portable-git')) { Write-Host '- Git for Windows' }
   if (Has 'node') { Write-Host '- Node.js' }
   if (Has 'gh') { Write-Host '- הכלי של GitHub, וההתחברות שלו לחשבון' }
-  if ((Has 'video-tools') -or (Test-Path (Join-Path $KitHome 'video'))) { Write-Host '- כלי הווידאו' }
+  if ((Has 'video-tools') -or (Test-Path -LiteralPath (Join-Path $KitHome 'video'))) { Write-Host '- כלי הווידאו' }
   if ((Has 'path:node') -or (Has 'env:CLAUDE_CODE_GIT_BASH_PATH')) { Write-Host '- ההגדרות שההכנה הוסיפה למחשב' }
   Write-Host '- התיקייה .tzevet-hasochnim'
   Write-Host '---- סוף ----'
@@ -104,11 +104,11 @@ if (Has 'git') {
 if (Has 'portable-git') { Done 'Git הנייד יוסר יחד עם התיקייה של הערכה' }
 # Last use of "claude" is above (the plugin); the command-window Claude Code goes only if the install added it.
 if (Has 'claude-cli') {
-  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $env:USERPROFILE '.local\bin\claude.exe'), (Join-Path $env:USERPROFILE '.local\share\claude')
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -LiteralPath (Join-Path $env:USERPROFILE '.local\bin\claude.exe'), (Join-Path $env:USERPROFILE '.local\share\claude')
   Done 'Claude Code לחלון הפקודות הוסר (הוא הותקן על ידי ההתקנה). האפליקציה של Claude נשארת'
 }
 
-if ((Has 'workfolder') -and $workFolder -and (Test-Path $workFolder)) {
+if ((Has 'workfolder') -and $workFolder -and (Test-Path -LiteralPath $workFolder)) {
   $remove = $RemoveWorkFolder
   # With no one at the keyboard (Claude runs it), no question: the folder stays unless -RemoveWorkFolder.
   if (-not $remove -and -not [Console]::IsInputRedirected) {
@@ -117,7 +117,7 @@ if ((Has 'workfolder') -and $workFolder -and (Test-Path $workFolder)) {
     Write-Host 'יש בה את בסיס הידע, הפרויקטים והגרסאות. אחרי מחיקה אין דרך להחזיר אותם.'
     $remove = (Read-Host 'למחוק אותה? כתבו כן כדי למחוק, וכל דבר אחר כדי להשאיר') -eq 'כן'
   }
-  if ($remove) { Remove-Item -Recurse -Force $workFolder; Done 'תיקיית העבודה נמחקה' } else { Write-Host '· תיקיית העבודה נשארה' }
+  if ($remove) { Remove-Item -Recurse -Force -LiteralPath $workFolder; Done 'תיקיית העבודה נמחקה' } else { Write-Host '· תיקיית העבודה נשארה' }
 } elseif ($workFolder) {
   Write-Host '· תיקיית העבודה הייתה קיימת לפני ההתקנה, ולכן היא נשארה'
 }
@@ -125,10 +125,10 @@ if ((Has 'workfolder') -and $workFolder -and (Test-Path $workFolder)) {
 # The browser HyperFrames renders with lives in its own cache: removed only when the kit
 # downloaded it (tools.json, "browserOwned"), never one that was there before.
 try {
-  $tools = Get-Content (Join-Path $KitHome 'video\tools.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+  $tools = Get-Content -LiteralPath (Join-Path $KitHome 'video\tools.json') -Raw -Encoding UTF8 | ConvertFrom-Json
   $chromeCache = Join-Path $env:USERPROFILE '.cache\hyperframes\chrome'
-  if ($tools.browserOwned -and $tools.browser -and $tools.browser.StartsWith($chromeCache) -and (Test-Path $chromeCache)) {
-    Remove-Item -Recurse -Force $chromeCache
+  if ($tools.browserOwned -and $tools.browser -and $tools.browser.StartsWith($chromeCache) -and (Test-Path -LiteralPath $chromeCache)) {
+    Remove-Item -Recurse -Force -LiteralPath $chromeCache
     Done 'הדפדפן של עורך הווידאו נמחק'
   }
 } catch { }
@@ -138,7 +138,7 @@ try {
 # Only when there is a login to remove (UN-01): "auth token" looks only at what is saved here, with
 # no network, and its output (the token) goes nowhere.
 if (Has 'gh') {
-  $gh = Get-ChildItem (Join-Path $KitHome 'gh') -Recurse -Filter gh.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+  $gh = Get-ChildItem -LiteralPath (Join-Path $KitHome 'gh') -Recurse -Filter gh.exe -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($gh) {
     & cmd.exe /d /c "`"$($gh.FullName)`" auth token --hostname github.com >NUL 2>&1 <NUL"
     if ($LASTEXITCODE -eq 0) {
@@ -154,8 +154,8 @@ if (Has 'gh') {
 Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($KitHome, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
 
 # Node, Git, the GitHub CLI, the video tools, the copied marketplace, the state and the record.
-Remove-Item -Recurse -Force $KitHome -ErrorAction SilentlyContinue
-if (Test-Path $KitHome) { Write-Host "! חלק מהתיקייה $KitHome לא נמחק, כי תוכנה עדיין משתמשת בו. מפעילים מחדש את המחשב, וכותבים שוב ל-Claude `"תסיר את סוכני העל`"." }
+Remove-Item -Recurse -Force -LiteralPath $KitHome -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $KitHome) { Write-Host "! חלק מהתיקייה $KitHome לא נמחק, כי תוכנה עדיין משתמשת בו. מפעילים מחדש את המחשב, וכותבים שוב ל-Claude `"תסיר את סוכני העל`"." }
 else { Done "התיקייה $KitHome נמחקה" }
 Write-Host ''
 Write-Host 'ההסרה הסתיימה.'
